@@ -26,3 +26,6 @@ cache/
 /mlflow_local/mlflow.db-*
 /mlflow_local/artifacts/
 /mlflow_local/server.*.log
+
+# Local experiments for Balanced
+/Ranking_v4/
