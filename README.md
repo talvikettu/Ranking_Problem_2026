@@ -4,8 +4,8 @@
 
 ## 1. Как запустить лучшее решение
 
-1. Положите исходные файлы задания `train.csv.gz` и `test.csv.gz` в папку `data/`, а `sample_submission.csv` — в корень проекта. Датасеты и готовые сабмиты исключены из Git через [.gitignore](.gitignore).
-2. Откройте проект в Jupyter и выполните **Run All** в [fourteenth.ipynb](src/fourteenth.ipynb). Оставьте `RUN_BASELINE = False`. Он создаст табличные признаки и `semantic_cosine` MiniLM за дни 0–4 и для теста. Для первого расчёта может потребоваться скачать веса MiniLM. При наличии GPU используйте ядро с PyTorch и CUDA, например **Python (Ranking CUDA)**. При повторном запуске готовый кеш используется снова.
+1. Положите исходные файлы задания `train.csv.gz` и `test.csv.gz` в папку `data/`, а `sample_submission.csv` — в корень проекта. Датасеты и результаты в `outputs/` остаются локально. Ноутбуки заново создают нужные кеши, отчёты и сабмиты.
+2. Откройте проект в Jupyter и выполните **Run All** в [prepare_cosine.ipynb](src/prepare_cosine.ipynb). Оставьте `RUN_BASELINE = False`. Он создаст табличные признаки и `semantic_cosine` MiniLM за дни 0–4 и для теста. Для первого расчёта может потребоваться скачать веса MiniLM. При наличии GPU используйте ядро с PyTorch и CUDA, например **Python (Ranking CUDA)**. При повторном запуске готовый кеш используется снова.
 3. Откройте [best_solution.ipynb](src/best_solution.ipynb). В первой ячейке кода установите `RUN_SUBMISSION = True` и выполните **Run All**. Ноутбук проведёт временную кросс-валидацию, затем обучит обе финальные модели и сформирует прогнозы. Установочные команды в ноутбуках используют текущее ядро Jupyter.
 4. Результат появится в папке `outputs/ranking_cosine_undersampling_cv/positive_ratios/blend_pos20_weight20_reproduced/`. `submission.csv` содержит прогноз для каждой пары `search_id,item_id` в порядке шаблона. `submission-top10.txt` содержит упакованные top‑10 для Stepik. За упаковку отвечает [src/pack_submission.py](src/pack_submission.py).
 
@@ -34,7 +34,7 @@ ca5f263a9134b33ccb50ea2920a4f48deb3f366f269f4929687c706f74139c4c
 
 **NDCG@10** — основная метрика. Суммируем `target / log₂(rank + 1)` для первых десяти объявлений, делим на идеальный DCG выдачи и усредняем по выдачам с действиями. При равных прогнозах порядок задаёт `item_id`. **Recall@10 по контактам** — доля строк с `target=3`, попавших в первые десять позиций. На скрытом тесте Stepik опубликован NDCG@10.
 
-У фиксированного ансамбля 80/20 на контрольном дне 4 **NDCG@10 = 0.295134** и **Recall@10 по контактам = 48,90%**. Итоговый сабмит с теми же весами обучен на всех размеченных днях 0–4. Локальные метрики и результаты Stepik в таблицах относятся к соответствующим прогонам. Источники — [конфигурация ансамбля](outputs/ranking_cosine_undersampling_cv/positive_ratios/blend_pos20_weight20_submission/blend_config.json) и [контрольные результаты](Ranking_v4/contacts/control_day4.csv).
+У фиксированного ансамбля 80/20 на контрольном дне 4 **NDCG@10 = 0.295134** и **Recall@10 по контактам = 48,90%**. Итоговый сабмит с теми же весами обучен на всех размеченных днях 0–4. Локальные метрики и результаты Stepik в таблицах относятся к соответствующим прогонам. [Контрольные результаты](Ranking_v4/contacts/control_day4.csv).
 
 ## 3. Как мы пришли к решению
 
@@ -48,7 +48,7 @@ ca5f263a9134b33ccb50ea2920a4f48deb3f366f269f4929687c706f74139c4c
 
 В [eighth.ipynb](src/eighth.ipynb) сравнили обычный ранкер, вес контактов и несколько схем undersampling. На дне подбора обычный ранкер обучался **295,1 с**, варианты undersampling — **78,6–154,5 с**. Компактный ранкер получил **0.27708850** на Stepik, уступив первому baseline.
 
-В [ninth.ipynb](src/ninth.ipynb) оставили компактные 30 признаков и сравнили PairLogit, YetiRank и ансамбли. На дне подбора отдельный PairLogit Medium обучался **61,2 с**, исходный YetiRank — **217,9 с**. Выбранный Blend поднял тестовый NDCG@10 до **0.28975101**. [Сравнение Compact](outputs/compact_ranking/comparison.csv) · [Подбор v2](outputs/ranking_clean_v2/comparison.csv) · [Контроль v2](outputs/ranking_clean_v2/control_day4.csv).
+В [ninth.ipynb](src/ninth.ipynb) оставили компактные 30 признаков и сравнили PairLogit, YetiRank и ансамбли. На дне подбора отдельный PairLogit Medium обучался **61,2 с**, исходный YetiRank — **217,9 с**. Выбранный Blend поднял тестовый NDCG@10 до **0.28975101**.
 
 ### 3.3. Один семантический признак
 
@@ -59,7 +59,7 @@ ca5f263a9134b33ccb50ea2920a4f48deb3f366f269f4929687c706f74139c4c
 | Baseline 30 | 0.311944 | 0.294693 | 49,84% | 279,4 с |
 | Cosine 31 | 0.312762 | 0.295341 | 48,90% | 282,1 с |
 
-На Stepik Cosine 31 получил **0.29144862**. В этом локальном запуске подготовка табличного кеша заняла **268,2 с**, семантический этап — **477,6 с**, загрузка энкодера — **9,2 с**. Эти этапы выполняются отдельно от обучения CatBoost. MiniLM остался фиксированным энкодером признака. Отдельную обучаемую нейросеть для прогнозирования не запускали. [Метрики Cosine 31](outputs/ranking_semantic_baseline/comparison.csv) · [Время подготовки](outputs/ranking_semantic_baseline/timings.json).
+На Stepik Cosine 31 получил **0.29144862**. В этом локальном запуске подготовка табличного кеша заняла **268,2 с**, семантический этап — **477,6 с**, загрузка энкодера — **9,2 с**. Эти этапы выполняются отдельно от обучения CatBoost. MiniLM остался фиксированным энкодером признака. Отдельную обучаемую нейросеть для прогнозирования не запускали.
 
 ### 3.4. Спирмен, важность и альтернативные ранкеры
 
@@ -74,7 +74,7 @@ ca5f263a9134b33ccb50ea2920a4f48deb3f366f269f4929687c706f74139c4c
 | LightGBM + Optuna | 23 | 0.311404 | 0.290655 | 51,72% | 24,7 с |
 | XGBoost + Optuna | 23 | 0.305666 | 0.288887 | 52,35% | 9,8 с |
 
-У исходных LightGBM и XGBoost разрыв между Train и Validation был выше 0.15. Подбор Optuna в [twelfth.ipynb](src/twelfth.ipynb) поднял качество на Validation. Суммарное время обучения моделей в пробах Optuna на дне подбора составило **173 с для LightGBM** и **292 с для XGBoost**. На Stepik LightGBM + Optuna набрал **0.28747060**. В [thirteenth.ipynb](src/thirteenth.ipynb) компактный LightGBM с семью листьями обучился за **4,1 с** и показал **0.285885** на дне 4. После этих сравнений сохранили 31 признак и CatBoost для основного решения. [Спирмен 0.95](outputs/ranking_clean_v3/comparison.csv) · [Спирмен 0.99](outputs/ranking_clean_v3/spearman_099/comparison.csv) · [Контроль Optuna](outputs/ranking_clean_v3/optuna_rankers/control_day4.csv) · [Пробы Optuna](outputs/ranking_clean_v3/optuna_rankers/trials_day3.csv) · [Аудит компактного LightGBM](outputs/overfit_06/20261213_052759_308280/fixed_comparison.csv).
+У исходных LightGBM и XGBoost разрыв между Train и Validation был выше 0.15. Подбор Optuna в [twelfth.ipynb](src/twelfth.ipynb) поднял качество на Validation. Суммарное время обучения моделей в пробах Optuna на дне подбора составило **173 с для LightGBM** и **292 с для XGBoost**. На Stepik LightGBM + Optuna набрал **0.28747060**. В [thirteenth.ipynb](src/thirteenth.ipynb) компактный LightGBM с семью листьями обучился за **4,1 с** и показал **0.285885** на дне 4. После этих сравнений сохранили 31 признак и CatBoost для основного решения.
 
 ### 3.5. Undersampling и ансамбли
 
@@ -92,13 +92,13 @@ ca5f263a9134b33ccb50ea2920a4f48deb3f366f269f4929687c706f74139c4c
 | Pos100 | 0.230243 | 48,90% | 14,1 с |
 | Фиксированный ансамбль 80% Full + 20% Pos20 | 0.295134 | 48,90% | — |
 
-Pos20 оказался сильнейшей отдельной моделью среди проверенных долей по NDCG@10 на дне 4. Full сохранил лучшую локальную метрику среди одиночных моделей. На Stepik выиграла их смесь 80/20. Версия Pos100 показала, насколько сильно страдает порядок, когда из Train удаляют все нулевые показы. Для этой задачи оставили undersampling реальных показов. SMOTE остался на уровне обсуждения. [Лимит 5 000](outputs/ranking_cosine_undersampling_cv/fold_metrics.csv) · [Пять долей](outputs/ranking_cosine_undersampling_cv/positive_ratios/fold_metrics.csv) · [Сетка весов](outputs/ranking_cosine_undersampling_cv/positive_ratios/blend_grid.csv).
+Pos20 оказался сильнейшей отдельной моделью среди проверенных долей по NDCG@10 на дне 4. Full сохранил лучшую локальную метрику среди одиночных моделей. На Stepik выиграла их смесь 80/20. Версия Pos100 показала, насколько сильно страдает порядок, когда из Train удаляют все нулевые показы. Для этой задачи оставили undersampling реальных показов. SMOTE остался на уровне обсуждения.
 
 ### 3.6. Дополнительное ранжирование под контакты
 
 После ансамбля проверили веса контактов, hard negative mining, модели по категориям и отдельный контактный LightGBM. На дне 4 вариант с жёстким отбором сложных нулей `hard_0.75` получил **0.224336** NDCG@10. Вариант `Combined` для категорий достиг **0.297241** и **51,72% Recall@10 по контактам**, подтверждённого тестового скора для него нет.
 
-`Ranking_v4 · balanced` сохраняет первые пять позиций ансамбля 80/20 и пересчитывает нижние позиции с учётом отдельного контактного LightGBM. На дне 4 он поднял NDCG@10 с **0.295134** до **0.297054**, а Recall@10 — с **48,90%** до **52,04%**. На Stepik `balanced` получил **0.29155110**, на **0.00008284** меньше результата 80/20. Общий замер времени обучения `balanced` отсутствует в контрольном отчёте. [Hard negative mining](outputs/ranking_experiments/hard/summary.csv) · [Категорийный ансамбль](outputs/balanced_category_blend/control_day4.csv) · [Отчёт Ranking_v4](Ranking_v4/contacts/RESULTS.md).
+`Ranking_v4 · balanced` сохраняет первые пять позиций ансамбля 80/20 и пересчитывает нижние позиции с учётом отдельного контактного LightGBM. На дне 4 он поднял NDCG@10 с **0.295134** до **0.297054**, а Recall@10 — с **48,90%** до **52,04%**. На Stepik `balanced` получил **0.29155110**, на **0.00008284** меньше результата 80/20. Общий замер времени обучения `balanced` отсутствует в контрольном отчёте. [Отчёт Ranking_v4](Ranking_v4/contacts/RESULTS.md).
 
 ## 4. Итоговое сравнение
 
@@ -135,7 +135,7 @@ Pos20 оказался сильнейшей отдельной моделью с
 | [`twelfth.ipynb`](src/twelfth.ipynb) | Optuna для LightGBM и XGBoost |
 | [`best_solution.ipynb`](src/best_solution.ipynb) | Ансамбль 80% Cosine 31 + 20% Pos20 |
 | [`thirteenth.ipynb`](src/thirteenth.ipynb) | Проверка переобучения компактного LightGBM |
-| [`fourteenth.ipynb`](src/fourteenth.ipynb) | Подготовка семантического кеша для итогового решения |
+| [`prepare_cosine.ipynb`](src/prepare_cosine.ipynb) | Подготовка семантического кеша для итогового решения |
 
 ## Вспомогательные файлы
 

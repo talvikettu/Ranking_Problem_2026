@@ -3,7 +3,8 @@
 __pycache__/
 *.py[cod]
 
-# Generated feature, embedding, and prediction caches
+# Generated reports, predictions, and caches
+/outputs/
 cache/
 
 # Input data and the full submission template
@@ -19,11 +20,9 @@ cache/
 *submission*.xlsb
 *submission*.ods
 
-# Local MLflow state
+# Local MLflow state and tooling
+/mlflow_local/import_experiments.py
 /mlflow_local/mlflow.db
 /mlflow_local/mlflow.db-*
 /mlflow_local/artifacts/
 /mlflow_local/server.*.log
-
-# Local Optuna study state
-/outputs/ranking_clean_v3/optuna_rankers/trials-*.sqlite3*

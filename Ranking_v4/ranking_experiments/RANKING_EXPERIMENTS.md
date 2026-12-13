@@ -29,9 +29,9 @@ $python = "$HOME\anaconda3\python.exe"
 
 ## Сохранённые результаты
 
-- [Сокращение выборки](../../outputs/ranking_experiments/hard/summary.csv)
-- [Взвешивание сложных нулей](../../outputs/ranking_experiments/weighted/summary.csv)
-- [Категорийные модели](../../outputs/ranking_experiments/category/summary.csv) и [срезы по категориям](../../outputs/ranking_experiments/category/category_slices.csv)
+- Сокращение выборки (`outputs/ranking_experiments/hard/summary.csv`)
+- Взвешивание сложных нулей (`outputs/ranking_experiments/weighted/summary.csv`)
+- Категорийные модели (`outputs/ranking_experiments/category/summary.csv`) и срезы по категориям (`outputs/ranking_experiments/category/category_slices.csv`)
 
 В каждой папке `fit_history.csv` содержит параметры, дни, метрики train и valid и разницу между ними. `folds.csv` хранит результаты по отдельным дням, `summary.csv` — сравнение на днях подбора и контроле.
 

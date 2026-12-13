@@ -1,7 +1,0 @@
-A,B,Spearman,Top10 overlap,Контакты только A,Контакты только B
-MultiClass · Original,Contact · Original,0.7224833514871704,0.6834895212131539,24,22
-MultiClass · Original,PairLogit · Original,0.9375208020178091,0.8639461577781564,9,16
-MultiClass · Original,PairLogit · Medium,0.9341047672146718,0.8583063554268189,8,19
-Contact · Original,PairLogit · Original,0.7137527303253174,0.6816323053331061,22,31
-Contact · Original,PairLogit · Medium,0.7143133797090909,0.682279775089453,18,31
-PairLogit · Original,PairLogit · Medium,0.9542136204055679,0.8909695007667405,5,9
