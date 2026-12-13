@@ -1,0 +1,29 @@
+# Jupyter and Python temporary files
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+
+# Generated feature, embedding, and prediction caches
+cache/
+
+# Input data and the full submission template
+/data/
+/sample_submission.csv
+
+# Generated submissions (full forecasts and packed top-10)
+*submission*.csv
+*submission*.txt
+*submission*.xls
+*submission*.xlsx
+*submission*.xlsm
+*submission*.xlsb
+*submission*.ods
+
+# Local MLflow state
+/mlflow_local/mlflow.db
+/mlflow_local/mlflow.db-*
+/mlflow_local/artifacts/
+/mlflow_local/server.*.log
+
+# Local Optuna study state
+/outputs/ranking_clean_v3/optuna_rankers/trials-*.sqlite3*

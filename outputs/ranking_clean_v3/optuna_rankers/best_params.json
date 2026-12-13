@@ -1,0 +1,23 @@
+{
+  "LightGBM": {
+    "n_estimators": 212,
+    "max_depth": 3,
+    "learning_rate": 0.021068866175187426,
+    "reg_lambda": 41.783444546933204,
+    "colsample_bytree": 0.5548716211408593,
+    "reg_alpha": 3.183509774407929,
+    "top": 32,
+    "num_leaves": 20,
+    "min_child_samples": 595
+  },
+  "XGBoost": {
+    "n_estimators": 37,
+    "max_depth": 3,
+    "learning_rate": 0.034712054815736415,
+    "reg_lambda": 0.3102504401172822,
+    "colsample_bytree": 0.773052545969847,
+    "reg_alpha": 3.853954572108377,
+    "top": 32,
+    "min_child_weight": 37.55478254527922
+  }
+}

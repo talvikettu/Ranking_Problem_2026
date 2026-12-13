@@ -1,0 +1,9 @@
+removed,kept,reason,rho,groups
+user_logcat_view_share_7d,user_logcat_views_7d,spearman,1.0,168
+price_vs_user_logcat_median_7d,price,spearman,0.9963307923457815,1859
+pctr_delta,pctr,spearman,1.0,2941
+pctr_rank,pctr,spearman,1.0,2941
+price_delta,price,spearman,1.0,2940
+price_rank,price,spearman,1.0,2940
+viewed_before,user_item_views_7d,spearman,0.9982759987470936,211
+item_view_share,user_item_views_7d,spearman,1.0,212

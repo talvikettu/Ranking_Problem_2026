@@ -1,0 +1,25 @@
+{
+  "weights": {
+    "apparel": 0.25,
+    "auto_parts": 0.75,
+    "electronics": 0.5
+  },
+  "common": 0.25,
+  "categories": {
+    "apparel": [
+      27,
+      29
+    ],
+    "auto_parts": [
+      10
+    ],
+    "electronics": [
+      31,
+      32,
+      84,
+      97,
+      98,
+      101
+    ]
+  }
+}

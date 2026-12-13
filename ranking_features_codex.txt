@@ -1,0 +1,501 @@
+FEATURE ENGINEERING SPECIFICATION — SEARCH RANKING / NDCG@10
+
+Цель: реализовать все перечисленные семейства признаков как кандидатов для CatBoostRanker/LightGBM. Не удалять исходные признаки. search_id — ключ группы, не входной признак. item_id и day — ключи исторических расчётов; сырой ввод в модель только отдельным экспериментом.
+
+ОБЩИЕ ПРАВИЛА
+G — все кандидаты одного search_id; N — размер G; x — значение текущей строки. Статистики группы считаются без target. NaN не заменять нулём без подтверждения семантики. Деление при нулевом знаменателе → NaN, кроме явно заданного сглаживания. Логарифмические отношения только для положительных значений. Ранги: 1 — лучший/первый, ties — average rank; перцентиль от 0 до 1, больше = выше значение; для единственного валидного значения 0.5. Пропущенные значения не участвуют в статистиках; при отсутствии валидных значений возвращать NaN. Для бинарных признаков при неизвестном состоянии возвращать NaN. Для константной группы zscore/minmax = 0. Все пороги и настройки конфигурируемы.
+Для исторических признаков на день d использовать только предыдущие дни (day < d); для target-агрегатов day <= d-2 из-за 24h окна метки. На validation/test target-агрегаты замораживать по доступному train; не использовать validation/test target. Для нетаргетных исторических признаков по умолчанию также использовать замороженный train на validation/test, без обновления тестовыми строками; режим последовательного обновления только отдельным экспериментом, если разрешён. Все priors, словари, IDF, PCA, кластеры, ценовые/возрастные бины обучать только на доступном обучающем срезе. Не вычислять глобальные статистики по объединённым train/test. Временная валидация целыми search_id. Проверить, что все строки группы доступны вместе. История пользователей в test ограничена началом теста; не пытаться восстановить несуществующие просмотры. Производные истории не должны маскировать неизвестность нулями. Все признаки ниже вычислять в float32 где допустимо; ключи сохранять без потери точности. Не считать дубликаты названий отдельными столбцами: использовать один канонический столбец/алиас.
+
+1. GROUP FEATURES
+X в каждом шаблоне этого раздела заменить на каждый из: pctr, price, item_age_days, user_item_views_7d, user_logcat_views_7d, user_logcat_view_share_7d, user_item_hours_since_view, user_logcat_hours_since_view, price_vs_user_logcat_median_7d, user_logcat_median_view_price_7d, bm25_score, bm25_lemmatized_score, bm25_char_score, tfidf_word_cosine, tfidf_char_3_5_cosine, embedding_cosine_similarity, cross_encoder_score, user_item_interest_72h, user_logcat_interest_72h, user_price_abs_distance. Последние признаки вычислять после соответствующего блока. Для X, константного внутри группы, не генерировать бессмысленные ранги. Для signed/log признаков исключить ratio-шаблоны; для ratios использовать только неотрицательные величины с положительным знаменателем.
+X_group_rank_asc - ранг по возрастанию X внутри G.
+X_group_rank_desc - ранг по убыванию X внутри G.
+X_group_percentile - (rank_asc-1)/(число валидных-1).
+X_group_mean_diff - X минус среднее X в G.
+X_group_median_diff - X минус медиана X в G.
+X_group_mean_ratio - X / среднее X в G.
+X_group_median_ratio - X / медиана X в G.
+X_group_max_diff - максимум X в G минус X.
+X_group_min_diff - X минус минимум X в G.
+X_group_zscore - (X-mean)/std, std с ddof=0.
+X_group_minmax - (X-min)/(max-min).
+X_group_robust_zscore - (X-median)/(Q75-Q25); при IQR=0 вернуть 0 для равного медиане, иначе NaN.
+X_group_is_max - равен ли X максимуму G.
+X_group_is_min - равен ли X минимуму G.
+X_group_top3 - rank_desc <= 3.
+X_group_top10 - rank_desc <= 10.
+X_group_missing_share - доля NaN X в G.
+Для price, item_age_days, обеих hours_since_view и user_price_abs_distance дополнительно X_group_bottom3 и X_group_bottom10 - rank_asc <= 3/10; малые значения здесь могут быть предпочтительнее.
+
+2. PCTR FEATURES
+pctr_gap_to_best - max(pctr_G)-pctr; алиас pctr_group_max_diff.
+pctr_gap_to_second - pctr минус второе значение в отсортированном по убыванию списке валидных pctr; при менее 2 значениях NaN.
+pctr_gap_to_top3_mean - pctr минус среднее первых min(3,n) валидных pctr.
+pctr_gap_to_top10_mean - pctr минус среднее первых min(10,n) валидных pctr.
+pctr_gap_to_top10_threshold - pctr минус десятый pctr по убыванию; NaN если менее 10 валидных.
+pctr_ratio_to_best - pctr/max(pctr_G), если скор неотрицательный.
+pctr_share - pctr/sum(pctr_G), только для неотрицательных скоров.
+pctr_gap_to_next - pctr минус ближайшее строго меньшее значение; если нет, NaN.
+pctr_gap_to_previous - ближайшее строго большее значение минус pctr; если нет, NaN.
+pctr_higher_items_count - число строго больших pctr в G.
+pctr_lower_items_count - число строго меньших pctr в G.
+pctr_group_std - std pctr в G.
+pctr_group_iqr - Q75-Q25 pctr в G.
+pctr_top1_top2_gap - первый pctr минус второй в G.
+pctr_top10_mean - среднее первых min(10,n) валидных pctr в G.
+pctr_missing - индикатор NaN.
+pctr_logit - log(p/(1-p)), p=clip(pctr,1e-6,1-1e-6); только если подтверждено, что pctr вероятность.
+
+3. PRICE FEATURES
+price_log - log1p(price) при price>=0.
+price_missing - индикатор NaN.
+price_is_zero - price==0.
+price_is_negative - price<0.
+price_is_round_100 - положительная цена кратна 100; только при подходящих денежных единицах.
+price_is_round_1000 - положительная цена кратна 1000; аналогично.
+price_ends_99 - целая положительная цена mod 100 == 99; аналогично.
+price_group_rank - алиас price_group_rank_asc.
+price_vs_group_median_log - log(price/медиана положительных цен G).
+price_vs_group_min_log - log(price/минимальная положительная цена G).
+price_vs_group_max_log - log(price/максимальная положительная цена G).
+price_group_cheaper_count - число валидных цен строго ниже текущей.
+price_group_expensive_count - число валидных цен строго выше текущей.
+price_group_cheaper_share - cheaper_count / число остальных валидных цен.
+price_group_is_cheapest - алиас price_group_is_min.
+price_group_is_expensive - алиас price_group_is_max.
+price_group_abs_median_distance - abs(price-median(price_G)).
+price_group_local_density - доля остальных положительных цен в диапазоне [0.9*price,1.1*price].
+GKEY в следующих шаблонах: category, location, category_location, query, query_category; ключи соответственно category, location_id, (category,location_id), query_norm, (query_norm,category). Исторические положительные цены; fallback для редких групп к категории или глобальной статистике, сохранять count исходной группы.
+price_vs_GKEY_median - price/историческая медиана.
+price_vs_GKEY_median_log - log(price/историческая медиана).
+price_GKEY_percentile - эмпирический перцентиль текущей цены среди исторических цен (midrank).
+price_GKEY_robust_zscore - (price-median)/IQR.
+price_GKEY_iqr - исторический IQR.
+price_GKEY_count - число валидных исторических цен.
+price_GKEY_is_outlier - цена вне [Q25-1.5*IQR,Q75+1.5*IQR].
+user_price_abs_distance - abs(price_vs_user_logcat_median_7d).
+user_price_ratio - exp(price_vs_user_logcat_median_7d).
+user_price_difference - price-user_logcat_median_view_price_7d.
+user_price_is_cheaper - исходный логарифм отношения < 0.
+user_price_is_expensive - исходный логарифм отношения > 0.
+user_price_relative_discount - 1-user_price_ratio.
+user_price_similarity - exp(-user_price_abs_distance).
+user_price_distance_group_rank - ранг user_price_abs_distance по возрастанию.
+user_price_is_closest - расстояние равно минимуму G.
+user_price_history_missing - отсутствует валидная положительная пользовательская медиана.
+
+4. USER BEHAVIOR FEATURES
+Обозначения V=user_views_7d, I=user_item_views_7d, C=user_logcat_views_7d, TI=user_item_hours_since_view, TC=user_logcat_hours_since_view, S=user_logcat_view_share_7d. Проверить 0<=I<=C<=V; если вложенность не подтверждается, не рассчитывать разности и отношения, требующие вложенности. При известных нулевых просмотрах recency отсутствует, decay и intensity можно принять за 0; при неизвестной истории сохранять NaN. Деление на 7 означает нормировку на номинальное окно, а не фактическую доступную длительность истории в test.
+user_views_log - log1p(V).
+user_item_views_log - log1p(I).
+user_logcat_views_log - log1p(C).
+user_views_per_day - V/7.
+user_item_views_per_day - I/7.
+user_logcat_views_per_day - C/7.
+user_other_items_views - V-I.
+user_other_logcat_views - V-C.
+user_same_logcat_other_items_views - C-I.
+user_item_repeated_view - I>1.
+user_item_viewed_before - I>0; алиас item_viewed_before.
+user_logcat_viewed_before - C>0; алиас logcat_viewed_before.
+has_price_history - наличие положительной пользовательской медианы; обратный user_price_history_missing.
+user_item_view_share - I/V.
+user_item_logcat_view_share - I/C.
+user_other_logcat_view_share - 1-S.
+user_logcat_other_items_share - (C-I)/C.
+user_logcat_interest_odds - (C+1)/(V-C+1).
+user_item_interest_odds - (I+1)/(V-I+1).
+user_item_share_smoothed - (I+alpha*p0)/(V+alpha), p0 — историческая средняя доля по train, alpha на validation.
+user_logcat_share_smoothed - (C+alpha*p0)/(V+alpha), отдельный prior.
+X в следующих шаблонах: item, logcat; T соответственно TI, TC; K соответственно I, C; S_X соответственно I/V, S.
+user_X_recency_log - log1p(T).
+user_X_days_since_view - T/24.
+user_X_viewed_last_Hh - T<=H при известном предыдущем просмотре; H=24,48,72.
+user_X_recency_missing - индикатор отсутствия T.
+user_X_decay_Hh - exp(-T/H); H=24,48,72,168.
+user_X_interest_Hh - log1p(K)*exp(-T/H); H=24,72,168.
+user_X_share_decay - S_X*exp(-T/72).
+user_recency_diff - TI-TC.
+user_item_is_latest_logcat_view - TI==TC при обоих валидных; совпадение не доказывает идентичность событий.
+user_type - категория: 0 неизвестный, 1 известный без истории, 2 есть история но C=0, 3 C>0 и I=0, 4 I>0; неизвестные/несогласованные комбинации отдельная категория.
+user_activity_bucket - квантильный бин V (например 5 бинов, границы из train).
+user_item_views_group_rank - rank_desc I.
+user_item_recency_group_rank - rank_asc TI.
+user_item_interest_group_rank - rank_desc user_item_interest_72h.
+user_logcat_interest_group_rank - rank_desc user_logcat_interest_72h.
+user_logcat_share_group_rank - rank_desc S.
+user_item_is_most_viewed - I=max(I_G), только при I>0.
+user_item_is_most_recent - TI=min(TI_G), если валидно.
+user_group_viewed_items_count - количество кандидатов с I>0.
+user_group_viewed_items_share - доля кандидатов с I>0 среди известных I.
+user_group_unseen_items_share - доля кандидатов с I=0 среди известных I.
+user_group_max_item_views - max(I_G).
+user_group_mean_item_views - mean(I_G).
+user_group_min_recency - min(TI_G).
+user_group_has_viewed_item - есть ли кандидат с I>0; если ни одного известного I, NaN.
+
+5. LEXICAL QUERY–TITLE FEATURES
+Текстовые представления: raw — исходный; norm — Unicode NFKC, lowercase, ё→е, нормализация пробелов, удаление маркера [скрыто] из matching, токенизация с сохранением буквенно-цифровых моделей и значимых чисел; lemma — лемматизированная версия norm (для русского и подходящих языков; неизвестные токены сохранить); translit — согласованная транслитерация norm. Не пытаться восстанавливать скрытые фрагменты. Q,T — множества уникальных токенов query_norm/title_norm; q,t — последовательности токенов, m=|Q∩T|. При отсутствующем/пустом тексте pairwise similarity = NaN, кроме явных missing flags. Частотные характеристики сырых текстов считать до нормализации, [скрыто] исключать из содержательных токенов.
+X в шаблонах следующего блока: query, title.
+X_char_count - длина нормализованного текста в символах.
+X_word_count - число токенов с повторами.
+X_unique_word_count - число уникальных токенов.
+X_unique_word_share - unique_word_count/word_count.
+X_avg_word_length - средняя длина токена.
+X_max_word_length - максимальная длина токена.
+X_digit_count - число цифр.
+X_digit_share - доля цифр среди символов.
+X_numeric_token_count - число числовых токенов.
+X_alphanumeric_count - число токенов, содержащих и буквы, и цифры.
+X_cyrillic_share - доля кириллических символов среди букв.
+X_latin_share - доля латинских символов среди букв.
+X_uppercase_share - доля заглавных букв среди букв raw.
+X_punctuation_count - число символов пунктуации raw.
+X_hidden_count - количество вхождений [скрыто] в raw.
+X_has_hidden - hidden_count>0.
+X_is_empty - после удаления маркера и нормализации текст пуст (исключая исходный NaN).
+X_is_missing - исходный текст отсутствует.
+X_is_single_word - word_count==1.
+token_overlap_count - m.
+query_token_coverage - m/|Q|.
+title_token_coverage - m/|T|.
+token_jaccard - m/|Q∪T|.
+token_dice - 2*m/(|Q|+|T|).
+query_unmatched_count - |Q|-m.
+query_unmatched_share - 1-query_token_coverage.
+title_extra_words_count - |T|-m.
+all_query_tokens_matched - m==|Q| при непустом Q.
+any_query_token_matched - m>0.
+exact_text_match - равенство нормализованных строк.
+query_is_substring - query_norm содержится в title_norm.
+title_is_substring - title_norm содержится в query_norm.
+query_first_token_match - первый токен q содержится в T.
+query_last_token_match - последний токен q содержится в T.
+query_bigram_coverage - доля уникальных токенных биграмм q, встречающихся в t.
+query_trigram_coverage - аналогично для триграмм.
+bigram_jaccard - Jaccard множеств токенных биграмм.
+trigram_jaccard - Jaccard множеств токенных триграмм.
+longest_common_substring - длина максимальной общей непрерывной подстроки в символах.
+longest_common_subsequence - длина максимальной общей подпоследовательности токенов.
+lcs_query_ratio - longest_common_subsequence/len(q).
+query_phrase_match - последовательность q входит в t непрерывно.
+matched_token_first_position - индекс первого совпавшего токена t (0-based).
+matched_token_last_position - индекс последнего совпавшего токена t.
+matched_tokens_span - last-first+1.
+matched_tokens_density - число совпавших позиций t/span.
+query_token_order_match - вся последовательность q является подпоследовательностью t.
+title_starts_with_query - t начинается с последовательности q.
+levenshtein_distance - символьное расстояние Левенштейна.
+levenshtein_normalized - distance/max(len(query_norm),len(title_norm)).
+jaro_winkler_similarity - стандартное сходство Jaro–Winkler, [0,1].
+fuzzy_ratio - RapidFuzz ratio, [0,100].
+fuzzy_partial_ratio - RapidFuzz partial_ratio, [0,100].
+fuzzy_token_sort_ratio - RapidFuzz token_sort_ratio, [0,100].
+fuzzy_token_set_ratio - RapidFuzz token_set_ratio, [0,100].
+query_avg_best_token_match - для каждого токена q найти max fuzzy_ratio к токенам t, затем среднее.
+query_min_best_token_match - минимум указанных максимальных token similarity.
+char_bigram_jaccard - Jaccard множеств символьных биграмм нормализованных строк.
+char_trigram_jaccard - аналогично для триграмм.
+transliterated_similarity - fuzzy_ratio транслитерированных строк.
+lemmatized_token_coverage - покрытие уникальных лемм запроса.
+lemmatized_jaccard - Jaccard множеств лемм.
+tfidf_word_cosine - cosine TF-IDF векторов на word unigrams.
+tfidf_word_bigram_cosine - cosine TF-IDF word ngram_range=(1,2).
+tfidf_char_2_4_cosine - cosine TF-IDF char ngram_range=(2,4).
+tfidf_char_3_5_cosine - cosine TF-IDF char ngram_range=(3,5).
+tfidf_lemmatized_cosine - cosine TF-IDF лемм.
+bm25_score - BM25(query токены, title токены), IDF и avgdl по доступному train-корпусу; k1=1.5,b=0.75 как начальные значения.
+bm25_lemmatized_score - BM25 по леммам.
+bm25_char_score - BM25 по символьным триграммам.
+idf_weighted_query_coverage - сумма IDF уникальных совпавших токенов / сумма IDF уникальных токенов запроса.
+matched_tokens_idf_sum - сумма IDF совпавших уникальных токенов.
+unmatched_tokens_idf_sum - сумма IDF несовпавших уникальных токенов запроса.
+query_max_idf - максимальный IDF токенов запроса.
+query_mean_idf - средний IDF уникальных токенов запроса.
+rarest_query_token_matched - хотя бы один токен с максимальным IDF запроса присутствует в заголовке.
+matched_token_max_idf - максимум IDF совпавших токенов, NaN если совпадений нет.
+Для IDF/BM25 обучать корпус на уникальных доступных (item_id,title_norm) либо уникальных заголовках; OOV IDF обрабатывать единообразно (например smoothed IDF при df=0); пустой или нулевой TF-IDF вектор выделять отдельно, cosine неопределён → NaN.
+query_numbers_count - число извлечённых числовых токенов запроса.
+title_numbers_count - число извлечённых числовых токенов заголовка.
+numeric_overlap_count - число уникальных совпавших числовых токенов.
+numeric_query_coverage - numeric_overlap_count/число уникальных чисел запроса.
+numeric_exact_match - равенство непустых множеств чисел.
+numeric_mismatch_count - число уникальных чисел запроса, отсутствующих в title.
+numeric_mismatch_flag - numeric_mismatch_count>0 при наличии чисел запроса; не означает доказанного конфликта характеристик.
+numeric_jaccard - Jaccard множеств чисел.
+alphanumeric_overlap - число уникальных совпавших буквенно-цифровых токенов.
+alphanumeric_coverage - доля буквенно-цифровых токенов запроса в title.
+model_exact_match - совпадение извлечённых моделей товаров; только при надёжном извлечении.
+model_mismatch - разные модели одной сопоставимой сущности; неизвестное извлечение → NaN.
+brand_match - совпадение извлечённых брендов.
+brand_mismatch - конфликт известных брендов.
+unit_match - совпадение известных единиц измерения (с нормализацией).
+attribute_value_match - совпадение значения одной и той же извлечённой характеристики, с нормализацией единиц.
+attribute_value_mismatch - конфликт значения одной и той же характеристики.
+Последние 7 признаков условно доступны: реализовать через надёжные правила/словари для поддерживаемых категорий; не выдумывать бренды/модели/характеристики, возвращать NaN при невозможности извлечения. Не путать отсутствие совпадения с доказанным конфликтом.
+query_title_word_ratio - len(q)/len(t).
+query_title_char_ratio - длина query_norm/длина title_norm.
+query_title_word_diff - len(q)-len(t).
+query_title_char_diff - длина query_norm минус длина title_norm.
+title_extra_token_share - (|T|-m)/|T|.
+query_title_both_present - оба содержательных текста доступны.
+query_title_both_missing - оба содержательных текста недоступны.
+query_title_one_missing - ровно один содержательный текст недоступен.
+
+6. SEMANTIC FEATURES (требуется доступная pretrained модель, исходные тексты уже есть)
+Выбрать multilingual-e5/BGE-M3 или подходящий retrieval encoder; соблюдать рекомендованные префиксы/пулинг конкретной модели; кешировать по (model_version, role, text), не только item_id. Не отправлять данные внешним API без разрешения. q_emb,t_emb — эмбеддинги доступных query/title; cosine на L2-нормализованных векторах; при отсутствии текста NaN.
+embedding_cosine_similarity - cosine(q_emb,t_emb).
+embedding_dot_product - скалярное произведение ненормализованных эмбеддингов, если доступны.
+embedding_euclidean_distance - L2 расстояние; не дублировать cosine при нормализации.
+embedding_manhattan_distance - L1 расстояние.
+embedding_group_rank - rank_desc embedding_cosine_similarity.
+embedding_group_percentile - перцентиль embedding_cosine_similarity.
+embedding_gap_to_best - максимум similarity в G минус текущий similarity.
+embedding_group_mean_diff - similarity минус среднее в G.
+embedding_group_zscore - zscore similarity в G.
+embedding_top3 - rank_desc <=3.
+embedding_top10 - rank_desc <=10.
+X в PCA-шаблонах: query (q_emb), title (t_emb), embedding_diff (q_emb-t_emb), embedding_product (q_emb*t_emb поэлементно). K=0..31 по умолчанию, 16/64 компоненты отдельные эксперименты. PCA fit только на train, отдельный PCA для каждого X.
+X_embedding_pca_K - K-я компонента PCA для query/title (названия query_embedding_pca_K,title_embedding_pca_K).
+embedding_diff_pca_K - K-я PCA-компонента разности.
+embedding_product_pca_K - K-я PCA-компонента поэлементного произведения.
+query_semantic_cluster - ID ближайшего семантического кластера запроса, кластеризация train.
+title_semantic_cluster - ID ближайшего кластера заголовка, использовать общее пространство/кластеризацию для сравнения.
+semantic_cluster_distance - расстояние между центрами кластеров q и t.
+semantic_cluster_pair_frequency - историческая частота пары кластеров.
+title_to_group_centroid_cosine - cosine t_emb с центроидом валидных заголовков G.
+query_to_group_centroid_cosine - cosine q_emb с центроидом G.
+title_to_top_pctr_cosine - cosine t_emb и заголовка лидера по pctr.
+title_to_top_bm25_cosine - cosine t_emb и заголовка лидера по BM25.
+title_mean_similarity_to_others - средний cosine к другим заголовкам G (без себя).
+title_max_similarity_to_others - максимальный cosine к другим заголовкам G.
+title_semantic_outlier_score - 1-title_mean_similarity_to_others.
+title_similar_items_count - число других заголовков с cosine >= порог (например 0.85, настраивается).
+title_similar_items_share - указанное число/число других валидных заголовков.
+Для больших G рассчитывать pairwise similarity блоками; приближённые варианты пометить отдельными именами. При равенстве скоров лидера использовать детерминированный tie-break без target.
+cross_encoder_score - скор предобученного cross-encoder для пары query,title; требуется локальная модель, отсутствие → не генерировать блок.
+cross_encoder_group_rank - rank_desc cross_encoder_score.
+cross_encoder_percentile - перцентиль cross_encoder_score.
+cross_encoder_gap_to_best - max(score_G)-score.
+cross_encoder_group_mean_diff - score-mean(score_G).
+cross_encoder_biencoder_rank_diff - rank_CE-rank_embedding.
+cross_encoder_bm25_rank_diff - rank_CE-rank_BM25.
+cross_encoder_pctr_rank_diff - rank_CE-rank_pctr.
+Если encoder дообучается на target, для train его прогнозы строго out-of-time, как для stacking. Не использовать test labels.
+
+7. HISTORICAL TARGET ENCODING
+GKEY в шаблонах: item (item_id), query (query_norm), category (category), location (location_id), query_item (query_norm,item_id), query_category (query_norm,category), query_location (query_norm,location_id), category_location (category,location_id), category_price_bin (category,price_bin), query_price_bin (query_norm,price_bin), category_item_age_bin (category,item_age_bin), query_cluster (query_semantic_cluster), query_cluster_item (query_semantic_cluster,item_id), title_normalized (title_norm). Бины fit на train (например квантильные ценовые бины, возрастные интервалы из раздела 9). Семантические ключи доступны только после раздела 6. W в суффиксах: 1d,3d,7d,14d,30d,all_time; окна отсчитывать от последнего допустимого дня истории, не от будущих тестовых дней при замороженной истории. Длинные окна только если период позволяет. Для train day d таргеты только day<=d-2; count и denominator считать по тому же eligible набору, не смешивать с более свежими нетаргетными показами. Сглаживание rates: (s+alpha*p0)/(n+alpha), prior p0 строго из доступной истории, alpha конфигурируется (например 50), для редких комбинаций и cold start fallback к родительской/глобальной статистике. Сохранять n исходной группы. При n=0 сырые rates NaN, сглаженные — prior, если доступен.
+GKEY_impressions_count_W - количество доступных показов.
+GKEY_searches_count_W - количество уникальных search_id.
+GKEY_open_only_count_W - количество target=1.
+GKEY_contact_count_W - количество target=3.
+GKEY_action_count_W - количество target>0.
+GKEY_no_action_rate_W - доля target=0.
+GKEY_open_only_rate_W - доля target=1; не истинный CTR.
+GKEY_contact_rate_W - доля target=3.
+GKEY_action_rate_W - доля target>0.
+GKEY_mean_target_W - среднее target.
+GKEY_mean_gain_W - среднее gain; линейный 0/1/3 или экспоненциальный 0/1/7 согласно scorer.
+GKEY_target_std_W - std target.
+GKEY_contact_action_ratio_W - число контактов / число положительных действий.
+GKEY_mean_pctr_W - средний pctr исторического eligible набора.
+GKEY_median_pctr_W - медиана pctr.
+GKEY_pctr_std_W - std pctr.
+GKEY_open_only_rate_smooth_W - сглаженная доля target=1.
+GKEY_contact_rate_smooth_W - сглаженная доля target=3.
+GKEY_action_rate_smooth_W - сглаженная доля target>0.
+GKEY_no_action_rate_smooth_W - сглаженная доля target=0.
+GKEY_mean_gain_smooth_W - сглаженное среднее gain с prior среднего gain.
+GKEY_contact_action_ratio_smooth_W - сглаженная условная доля контактов среди действий с prior условной доли.
+item_contact_rate_trend - item_contact_rate_smooth_3d минус item_contact_rate_smooth_14d.
+item_action_rate_trend - аналогично для action rate.
+item_impressions_growth - среднее число показов за последние 3 доступных дня / среднее за 14 доступных дней минус 1.
+item_pctr_trend - item_mean_pctr_3d минус item_mean_pctr_14d.
+query_frequency_trend - среднее число выдач по query за 3 дня / среднее за 14 дней минус 1.
+query_contact_rate_trend - query_contact_rate_smooth_3d минус query_contact_rate_smooth_14d.
+category_contact_rate_trend - аналогично для category.
+location_contact_rate_trend - аналогично для location.
+item_contact_rate_vs_category - сглаженный all_time item contact rate минус category contact rate.
+item_contact_rate_vs_location - сглаженный all_time item contact rate минус location contact rate.
+query_item_contact_rate_vs_item - сглаженный all_time query_item contact rate минус item contact rate.
+query_item_contact_rate_vs_query - сглаженный all_time query_item contact rate минус query contact rate.
+item_historical_pctr_diff - pctr-item_mean_pctr_all_time.
+item_historical_pctr_zscore - предыдущая разность / item_pctr_std_all_time.
+item_contact_rate_group_rank - rank_desc item_contact_rate_smooth_all_time в G.
+item_action_rate_group_rank - rank_desc item_action_rate_smooth_all_time в G.
+item_popularity_group_rank - rank_desc item_impressions_count_all_time в G.
+Для наиболее информативных группировок проверить group rank/percentile/gap_to_best исторических contact/action/mean_gain; X: item, query_item, category_location, query_cluster_item; W: 7d,all_time; rate: contact_rate_smooth,action_rate_smooth,mean_gain_smooth. Не считать константные внутри G признаки. Исторический target отражает прошлую политику показов и position bias, не чистую релевантность.
+
+8. FREQUENCY ENCODING (без target)
+Все counts только по доступным предыдущим дням. Отсутствие известной сущности в истории -> 0 для counts, NaN для неопределённых ratios; пропущенный ключ -> отдельное состояние, не смешивать все пропущенные query как один реальный запрос.
+item_frequency - количество исторических показов item_id.
+item_unique_search_count - число уникальных search_id с item_id.
+item_unique_query_count - число уникальных query_norm с item_id.
+item_unique_category_count - число уникальных category с item_id.
+item_active_days_count - число дней с показами item_id.
+item_impressions_per_active_day - item_frequency/item_active_days_count.
+query_frequency - число показов по query_norm.
+query_search_frequency - число уникальных search_id по query_norm.
+query_unique_items_count - число уникальных item_id по query_norm.
+query_unique_locations_count - число уникальных location_id по query_norm.
+query_unique_categories_count - число уникальных category по query_norm.
+category_frequency - число показов category.
+location_frequency - число показов location_id.
+query_item_frequency - число показов пары query_norm,item_id.
+query_category_frequency - число показов пары query_norm,category.
+query_location_frequency - число показов пары query_norm,location_id.
+category_location_frequency - число показов пары category,location_id.
+title_frequency - число показов title_norm.
+title_unique_items_count - число уникальных item_id с title_norm.
+item_share_in_query - query_item_frequency/query_frequency.
+query_share_for_item - query_item_frequency/item_frequency.
+location_share_in_query - query_location_frequency/query_frequency.
+category_share_in_query - query_category_frequency/query_frequency.
+location_share_in_category - category_location_frequency/category_frequency.
+category_share_in_location - category_location_frequency/location_frequency.
+X_Y_pmi - log(n_XY*N/(n_X*n_Y)), N — общее число исторических показов; X_Y в: query_item,query_location,query_category,category_location. Применить минимальный support (например 5) или согласованное сглаживание, неизвестные комбинации -> NaN.
+
+9. ITEM AGE AND LIFECYCLE
+item_age_log - log1p(item_age_days) при неотрицательном возрасте.
+item_is_new_Hd - item_age_days<=H; H=1,3,7,14.
+item_is_old_Hd - item_age_days>H; H=30,90.
+item_age_bucket - интервалы [0,1],(1,3],(3,7],(7,14],(14,30],(30,90],(90,+inf); invalid/missing отдельно.
+item_age_vs_category_median - возраст минус историческая медиана возраста по category.
+item_age_vs_query_median - возраст минус историческая медиана возраста по query_norm.
+item_age_group_rank - rank_asc item_age_days.
+item_age_group_percentile - алиас универсального percentile.
+item_is_newest_in_group - возраст равен минимуму G.
+item_is_oldest_in_group - возраст равен максимуму G.
+item_days_since_first_impression - day минус первый ранее наблюдавшийся день показов item_id.
+item_days_since_last_impression - day минус последний ранее наблюдавшийся день показов.
+item_impressions_per_age_day - item_frequency/max(item_age_days,1).
+item_contacts_per_age_day - item_contact_count_all_time/max(item_age_days,1).
+item_is_unseen - отсутствует в доступной истории item_id.
+query_item_is_unseen - отсутствует в доступной истории пара query_norm,item_id.
+item_title_changed - текущий title_norm отличается от предыдущего наблюдаемого состояния.
+item_title_change_count - количество переходов между разными историческими дневными состояниями title.
+item_days_since_title_change - day минус день последнего наблюдаемого исторического изменения title.
+item_price_changed - текущая цена отличается от предыдущего наблюдаемого состояния.
+item_price_change_count - количество переходов между разными историческими дневными состояниями price.
+item_price_change_abs - текущая цена минус предыдущая наблюдаемая цена (знаковая разность).
+item_price_change_relative - price/previous_price-1 при положительной previous_price.
+item_price_decreased - item_price_change_abs<0.
+item_price_increased - item_price_change_abs>0.
+item_days_since_price_change - day минус день последнего наблюдаемого исторического изменения price.
+item_price_vs_first_seen_price - price/первая наблюдаемая положительная цена.
+item_price_vs_historical_median - price/историческая медиана положительных цен item_id.
+Без timestamp нельзя установить порядок показов внутри дня. Для предыдущих состояний использовать однозначное значение предыдущего завершённого дня; при нескольких конфликтующих значениях использовать NaN либо явно обозначенную дневную медиану price/моду title (не называть её последним состоянием). Не использовать порядок CSV. Первый показ != дата создания, исторический change_count является нижней/приближённой оценкой наблюдаемых изменений, не точной историей. Пропущенные состояния не считать изменениями.
+
+10. SEARCH CONTEXT
+group_size - количество строк G.
+group_unique_items - число уникальных item_id.
+group_unique_titles - число уникальных непустых title_norm.
+group_unique_locations - число уникальных известных location_id.
+group_unique_prices - число уникальных валидных цен.
+group_duplicate_title_share - доля строк с известным title_norm, который повторяется >=2 раз среди известных заголовков G.
+group_title_missing_share - доля исходных NaN title.
+group_price_missing_share - доля NaN price.
+group_pctr_missing_share - доля NaN pctr.
+group_zero_price_share - доля нулевых среди валидных цен.
+group_new_items_share - доля item_age_days<=7 среди валидных возрастов.
+group_size_log - log1p(group_size).
+group_size_le_10 - group_size<=10.
+group_price_min - min валидных цен G.
+group_price_max - max валидных цен G.
+group_price_mean - mean валидных цен G.
+group_price_median - median валидных цен G.
+group_price_std - std валидных цен G.
+group_price_q10 - 10-й перцентиль цен.
+group_price_q25 - 25-й перцентиль цен.
+group_price_q75 - 75-й перцентиль цен.
+group_price_q90 - 90-й перцентиль цен.
+group_price_iqr - Q75-Q25.
+group_price_range - max-min.
+group_price_cv - std/mean при mean>0.
+group_price_max_min_ratio - максимальная положительная / минимальная положительная цена.
+group_price_skewness - асимметрия распределения цен (NaN при недостатке наблюдений/нулевой дисперсии).
+location_group_count - число строк G с location_id текущей строки.
+location_group_share - location_group_count/число известных location_id G.
+location_group_rank - ранг частоты локации по убыванию среди уникальных локаций G.
+location_is_group_mode - локация имеет максимальную частоту G.
+group_dominant_location_share - максимальная доля локации G.
+group_location_entropy - -sum(p_l*log(p_l)), p_l — доли известных локаций.
+location_price_median_in_group - медиана цен кандидатов данной локации в G.
+price_vs_location_group_median - price/location_price_median_in_group при положительном знаменателе.
+location_pctr_mean_in_group - средний pctr кандидатов данной локации в G.
+pctr_vs_location_group_mean - pctr-location_pctr_mean_in_group.
+group_bm25_mean - mean bm25_score G.
+group_bm25_max - max bm25_score G.
+group_bm25_std - std bm25_score G.
+group_embedding_mean - mean embedding_cosine_similarity G.
+group_embedding_max - max embedding_cosine_similarity G.
+group_embedding_std - std embedding_cosine_similarity G.
+group_exact_match_count - число exact_text_match=1.
+group_exact_match_share - доля exact_text_match=1 среди валидных.
+group_full_query_coverage_share - доля query_token_coverage=1 среди валидных.
+group_numeric_match_share - доля numeric_query_coverage=1 среди кандидатов с валидным числовым покрытием.
+group_title_length_mean - средняя длина заголовка в токенах.
+group_title_length_std - std длины заголовков в токенах.
+group_semantic_diversity - 1 минус среднее cosine по уникальным парам валидных title embeddings G; без диагонали.
+group_pctr_std - алиас pctr_group_std.
+
+11. CROSS FEATURES
+Если признак-компонент недоступен, произведение/разность -> NaN. P=pctr, B=bm25_score, E=embedding_cosine_similarity, U=query_token_coverage, NI=numeric_query_coverage, II=user_item_interest_72h, CI=user_logcat_interest_72h, PS=user_price_similarity, R_P=rank_desc pctr, R_B=rank_desc BM25, R_E=rank_desc embedding, R_PRICE=rank_asc price. Все ранги в G.
+pctr_x_bm25 - P*B.
+pctr_x_embedding_similarity - P*E.
+pctr_x_query_coverage - P*U.
+pctr_x_numeric_coverage - P*NI.
+pctr_x_exact_match - P*exact_text_match.
+pctr_rank_minus_bm25_rank - R_P-R_B.
+pctr_rank_minus_semantic_rank - R_P-R_E.
+bm25_rank_minus_semantic_rank - R_B-R_E.
+pctr_text_rank_agreement - 1-abs(R_P-R_B)/max(N-1,1), близость рангов.
+pctr_top10_text_top10 - R_P<=10 и R_B<=10.
+pctr_x_user_item_views_log - P*user_item_views_log.
+pctr_x_user_item_share - P*user_item_view_share.
+pctr_x_user_logcat_share - P*user_logcat_view_share_7d.
+pctr_x_item_interest - P*II.
+pctr_x_logcat_interest - P*CI.
+pctr_x_user_item_decay - P*user_item_decay_72h.
+pctr_x_price_similarity - P*PS.
+pctr_x_previously_viewed - P*user_item_viewed_before.
+bm25_x_item_interest - B*II.
+bm25_x_logcat_interest - B*CI.
+semantic_x_item_interest - E*II.
+semantic_x_logcat_share - E*user_logcat_view_share_7d.
+semantic_x_price_similarity - E*PS.
+query_coverage_x_previously_viewed - U*user_item_viewed_before.
+query_coverage_x_logcat_interest - U*CI.
+price_rank_x_pctr_rank - R_PRICE*R_P.
+price_rank_minus_pctr_rank - R_PRICE-R_P.
+price_rank_x_semantic_rank - R_PRICE*R_E.
+price_similarity_x_item_interest - PS*II.
+price_similarity_x_logcat_interest - PS*CI.
+price_relative_x_item_age - price_vs_group_median_log*item_age_days.
+price_decrease_x_item_interest - item_price_decreased*II.
+price_decrease_x_pctr - item_price_decreased*P.
+
+12. STACKING FEATURES (доступны после обучения вспомогательных моделей)
+Вспомогательные модели: binary action (target>0), binary contact (target=3), multiclass (0,1,3), regression (target), conditional contact (target=3 среди target>0), text-only, behavior-only, tabular-only. Для train все прогнозы strictly out-of-time, с gap на 24h target. Для validation/test обучать только на доступном train; ранние строки без достаточной истории оставить NaN или исключить как warmup. При вложенной валидации обучать весь stacking pipeline отдельно внутри каждого внешнего fold. Не использовать in-sample прогнозы и не подгонять по test.
+pred_action_probability - P(target>0) binary model.
+pred_contact_probability - P(target=3) binary model.
+pred_open_only_probability - P(target=1) multiclass model.
+pred_no_action_probability - P(target=0) multiclass model.
+pred_expected_target - P_multi(1)+3*P_multi(3) из одной multiclass модели.
+pred_expected_gain - P_multi(1)+g(3)*P_multi(3) с официальным gain.
+pred_contact_given_action - вероятность контакта при положительном действии, отдельная conditional модель.
+pred_contact_two_stage - pred_action_probability*pred_contact_given_action.
+pred_expected_gain_two_stage - pred_action_probability+(g(3)-1)*pred_contact_two_stage.
+pred_regression_target - прогноз регрессора target.
+pred_text_only_relevance - прогноз expected gain/ranking score модели только по текстовым признакам.
+pred_behavior_only_relevance - прогноз модели только по поведенческим признакам.
+pred_tabular_only_relevance - прогноз модели только по табличным признакам без текста.
+pred_action_group_rank - rank_desc pred_action_probability в G.
+pred_contact_group_rank - rank_desc pred_contact_probability в G.
+pred_expected_gain_group_rank - rank_desc pred_expected_gain в G.
+pred_contact_gap_to_best - max(pred_contact_probability_G)-pred_contact_probability.
+
+13. IMPLEMENTATION CHECKS / ALIASES
+Имена из предыдущего shortlist: bm25_gap_to_best = bm25_score_group_max_diff; bm25_group_rank_desc = bm25_score_group_rank_desc; bm25_group_zscore = bm25_score_group_zscore; tfidf_char_group_rank_desc = tfidf_char_3_5_cosine_group_rank_desc. Не хранить алиасы как отдельные колонки, если значения идентичны.
+Не реализовывать как будто доступны: user_id-based encoding, user embeddings/collaborative filtering, seller history, buyer distance, purchase history, position/propensity correction, true opening CTR, weekday/hour, точные внутридневные price/title изменения, полноценный RFM. Эти данные отсутствуют в описании.
+Порядок реализации: базовые price/user/text → pretrained text при наличии → historical features → group features/context → cross features → stacking. Исторические и текстовые артефакты должны быть fold-specific. Не выполнять все pairwise операции в памяти одновременно. Кешировать токенизацию/эмбеддинги по тексту; исторические агрегации считать инкрементально по дням. Сохранять порядок и число строк исходных файлов, проверять joins на отсутствие размножения строк. Не допускать +/-inf; проверять типы, диапазоны, missingness, константы и точные дубликаты столбцов, стабильность train/test. Для каждого признака фиксировать источник, cutoff, зависимости, dtype, обработку NaN и параметры. Сравнить NDCG@10 блоками на одинаковых временных folds. Перечень — полный каталог кандидатов, а не утверждение, что все они улучшат качество. Приоритетные эксперименты: pctr/group, lexical, user, price/context, historical, semantic, cross, stacking.

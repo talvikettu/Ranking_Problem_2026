@@ -1,0 +1,2 @@
+model,train_ndcg@10,train_contact_recall@10,train_contacts_top10,train_contacts_total,validation_ndcg@10,validation_contact_recall@10,validation_contacts_top10,validation_contacts_total
+Ranker,0.30362244949287626,0.5588536335721597,546,977,0.28289011095166805,0.47962382445141066,153,319

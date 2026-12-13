@@ -1,0 +1,10 @@
+scenario,ndcg
+Balanced,0.29705399989743325
+random_expected,0.17713425357320506
+perfect_contact_groups_only,0.32556635455220584
+preserve_top5_oracle_rest,0.5111843479498531
+oracle_top_10,0.5200565282754288
+oracle_top_15,0.6653759618740491
+oracle_top_20,0.7772102478770346
+oracle_top_30,0.9465018665798961
+oracle_top_70,1.0
